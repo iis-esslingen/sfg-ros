@@ -80,7 +80,7 @@
                 <span class="button-text">arXiv</span>
             </a>
 
-            <a class="button" href="https://github.com/sfg-autonomous-systems">
+            <a class="button" href="#code">
                 <img src="assets/logos/github.svg" alt="GitHub logo" class="icon button-icon">
                 <span class="button-text">Code</span>
             </a>
@@ -94,19 +94,229 @@
                     exchange and scalable software architectures. However, standard ROS 2 implementations often suffer
                     from network saturation, namespace collisions, and severe computational overhead when distributing
                     dense sensor streams across devices. To address these bottlenecks, we present SFG-ROS, a
-                    resource-aware multi-agent software framework designed for dynamic fleet deployments. SFG-ROS
-                    addresses these challenges through three primary contributions. First, schema-driven traffic routing
-                    isolates high-frequency intra-agent traffic from the global network using a programmatic fully
-                    qualified name schema and targeted Fast DDS routing. Second, an on-demand centralized decoding
-                    pipeline automatically offloads high-bandwidth sensor data decompression, eliminating redundant
-                    processing across local consumer nodes. Finally, a hardware-agnostic container pipeline dynamically
-                    adapts to heterogeneous accelerators, seamlessly bridging development environments with zero-touch,
-                    field-ready execution. We evaluate the framework using a fleet of wheeled and legged robots equipped
-                    with LiDAR and stereo depth cameras. Experimental results show SFG-ROS bounds network traffic to
-                    $\mathcal{O}(1)$ and, by replacing redundant decompression with lightweight IPC, reduces the
-                    per-subscriber CPU scaling penalty by $72.3\%$ versus standard ROS 2, all while maintaining low
-                    latency.
+                    resource-aware multi-agent software framework for dynamic fleet deployments with four primary
+                    contributions. First, schema-driven traffic routing isolates high-frequency intra-agent traffic from
+                    the global network using a programmatic fully qualified name schema and targeted Fast DDS routing.
+                    Second, an on-demand centralized decoding pipeline offloads high-bandwidth sensor data
+                    decompression, eliminating redundant processing across local consumer nodes. Third, a
+                    hardware-agnostic container pipeline adapts to heterogeneous accelerators, bridging development
+                    environments with zero-touch, field-ready execution. Finally, visualization, planning and motion
+                    capture tools provide fleet-wide observability. We evaluate the framework using a fleet of wheeled
+                    and legged robots equipped with LiDAR and stereo depth cameras. Experimental results show SFG-ROS
+                    bounds network traffic to $\mathcal{O}(1)$ and, by replacing redundant decompression with
+                    lightweight IPC, reduces the per-subscriber CPU scaling penalty by $72.3\%$ versus standard ROS 2,
+                    while maintaining low latency.
                 </p>
+            </section>
+
+            <section id="code">
+                <h2>From Paper to Code</h2>
+                <p>
+                    SFG-ROS is split across several MIT-licensed repositories in the
+                    <a href="https://github.com/sfg-autonomous-systems">sfg-autonomous-systems</a> organization. This
+                    section goes through the four contributions of the paper and shows where each one is implemented.
+                    All
+                    descriptions, figures and links refer to the version for ROS 2 Humble that the paper is based on.
+                </p>
+
+                <div class="note">
+                    <strong>The code has moved on since the paper.</strong> Development now happens on ROS 2 Lyrical, on
+                    the
+                    <code>lyrical</code> branches. The concepts are the same, but some building blocks were replaced:
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th></th>
+                                    <th>Paper (Humble)</th>
+                                    <th>Current (Lyrical)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <th>Middleware</th>
+                                    <td>Fast DDS</td>
+                                    <td>Zenoh (<code>rmw_zenoh</code>)</td>
+                                </tr>
+                                <tr>
+                                    <th>Domain routing</th>
+                                    <td>Fast DDS Router</td>
+                                    <td>Zenoh router and our own domain bridge</td>
+                                </tr>
+                                <tr>
+                                    <th>RVL depth compression</th>
+                                    <td>Our backport</td>
+                                    <td>Included in the ROS 2 packages</td>
+                                </tr>
+                                <tr>
+                                    <th>Trajectory execution</th>
+                                    <td>Custom action with timed waypoints</td>
+                                    <td>Nav2 <code>FollowPath</code> action</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <h3>1. Schema-Driven Traffic Routing</h3>
+                <p>
+                    Every agent runs in its own ROS domain, so its internal traffic stays off the shared network. A
+                    Fast DDS Router on each agent forwards only transforms and names starting with <code>/global/</code>
+                    to a
+                    domain that all agents share.
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/architecture.svg"
+                            alt="Architecture of SFG-ROS: each agent runs its application nodes, the SFG-ROS nodes and a router that connects it to the other agents">
+                    </div>
+                    <figcaption>Architecture of SFG-ROS (Figure 1 of the paper). Local traffic is gray, inter-agent
+                        traffic is red.</figcaption>
+                </figure>
+                <p>
+                    Because routing depends on names, developers do not write names by hand. The
+                    <code>RosFqnBuilder</code> class, available in C++ and Python, assembles them from fixed segments
+                    and rejects invalid combinations:
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/fqn_schema.svg"
+                            alt="Structure of a fully qualified name: scope, agent, component, stream and resource, with the resource types allowed after each segment">
+                    </div>
+                    <figcaption>Structure of a name and the resources allowed after each segment (Figure 2 of the
+                        paper).</figcaption>
+                </figure>
+                <ul class="repos">
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_agent_devcontainer/blob/humble/config/cross_domain_fast_dds_router_config.yaml.template">sfg_agent_devcontainer</a>
+                        contains the router and its forwarding rules.</li>
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_agent_common/tree/humble/sfg_utils">sfg_agent_common/sfg_utils</a>
+                        contains the <code>RosFqnBuilder</code>.</li>
+                </ul>
+
+                <h3>2. On-Demand Stream Decompression</h3>
+                <p>
+                    Every agent announces itself with a heartbeat. The
+                    <code>AgentDiscoverer</code> requests each agent's metadata, such as the available cameras, and
+                    reports to local nodes when an agent appears or disappears.
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/agent_lifecycle.svg"
+                            alt="State machine with the states unknown, pending metadata and active">
+                    </div>
+                    <figcaption>How the <code>AgentDiscoverer</code> tracks a remote agent (Figure 3 of the paper).
+                    </figcaption>
+                </figure>
+                <p>
+                    The <code>AgentDecoder</code> uses these events to decompress each remote camera stream once per
+                    device, however many local nodes subscribe to it. Decoders are loaded when the first local node
+                    subscribes and unloaded when the last one leaves.
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/decoding_pipeline.svg"
+                            alt="The AgentDecoder loads republisher and relay components on demand, which turn compressed global streams into raw local ones">
+                    </div>
+                    <figcaption>The on-demand decoding pipeline (Figure 4 of the paper).</figcaption>
+                </figure>
+                <ul class="repos">
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_agent_common/tree/humble/sfg_agent">sfg_agent_common/sfg_agent</a>
+                        contains the status provider, discoverer and decoder.</li>
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_agent_common/tree/humble/sfg_image_transport">sfg_agent_common/sfg_image_transport</a>
+                        and <a
+                            href="https://github.com/sfg-autonomous-systems/sfg_agent_common/tree/humble/sfg_topic_tools">sfg_topic_tools</a>
+                        decompress the images and relay the camera info.</li>
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_image_transport_plugins_humble_backport">sfg_image_transport_plugins_humble_backport</a>
+                        adds RVL depth compression to Humble.</li>
+                </ul>
+
+                <h3>3. Accelerator-Aware Virtualization</h3>
+                <p>
+                    All agents share one container setup. It detects the host's hardware, picks a matching base image
+                    and
+                    adds the same ROS 2 environment on top. Each robot only supplies its own dependencies and workspace.
+                    The same container is used for development in VS Code and, as a systemd service, on the robot.
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/container_architecture.svg"
+                            alt="An agent container with base, adapter and application layers next to a DDS router container on a Linux host, started by systemd or VS Code">
+                    </div>
+                    <figcaption>The two containers that run on every agent (Figure 5 of the paper).</figcaption>
+                </figure>
+                <ul class="repos">
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_agent_devcontainer/tree/humble">sfg_agent_devcontainer</a>
+                        contains the full container setup and is included by every agent as a submodule.</li>
+                    <li><a href="https://github.com/sfg-autonomous-systems/sfg_go2/tree/humble">sfg_go2</a> (Unitree
+                        Go2) and
+                        <a href="https://github.com/sfg-autonomous-systems/sfg_tb4/tree/humble">sfg_tb4</a> (TurtleBot
+                        4) are
+                        complete robot agents and good templates for a new one.
+                    </li>
+                </ul>
+
+                <h3>4. Spatiotemporal Synchronization &amp; Visualization</h3>
+                <p>
+                    Three tools help to observe and coordinate the fleet. The <strong>Rerun Bridge</strong> shows ROS 2
+                    data in the Rerun viewer, with plugins for cameras, point clouds, robot models and transforms. The
+                    <strong>Trajectory Planner</strong> is a 3D editor for robot trajectories. The <strong>Vicon
+                        Bridge</strong> adds motion capture poses to the transform tree without breaking it.
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/trajectory_planner.png"
+                            alt="Trajectory planner with a scene hierarchy, a 3D viewport showing two trajectories and an inspector for timed waypoints">
+                    </div>
+                    <figcaption>User interface of the trajectory planner (Figure 7 of the paper).</figcaption>
+                </figure>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/vicon_bridge.svg"
+                            alt="Comparison of the transform trees produced by the official Vicon ROS 2 Receiver and by the Vicon Bridge">
+                    </div>
+                    <figcaption>The official Vicon receiver (left) compared to our Vicon Bridge (right), which keeps a
+                        single root
+                        frame (Figure 6 of the paper).</figcaption>
+                </figure>
+                <ul class="repos">
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_rerun_bridge/tree/humble">sfg_rerun_bridge</a>
+                        contains the bridge, its user interface and the visualizer plugins.</li>
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_trajectory_planner/tree/humble">sfg_trajectory_planner</a>
+                        contains the editor and sends trajectories to a ROS 2 action server.</li>
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_vicon_bridge/tree/humble">sfg_vicon_bridge</a>
+                        contains the bridge between Vicon and ROS 2.</li>
+                    <li><a
+                            href="https://github.com/sfg-autonomous-systems/sfg_orchestrator/tree/humble">sfg_orchestrator</a>
+                        (base
+                        station) and <a
+                            href="https://github.com/sfg-autonomous-systems/sfg_remote/tree/humble">sfg_remote</a>
+                        (Steam Deck) are the operator-side agents.</li>
+                </ul>
+
+                <h3>Reproducing the Evaluation</h3>
+                <p>
+                    The bandwidth, CPU and discovery benchmarks are in
+                    <a href="https://github.com/sfg-autonomous-systems/sfg_ros_evaluation">sfg_ros_evaluation</a>. The
+                    repository is archived and stays on Humble. Results may differ on newer versions.
+                </p>
+                <figure>
+                    <div class="diagram">
+                        <img src="assets/figures/bandwidth_and_cpu.svg"
+                            alt="Line chart of CPU utilization and network bandwidth for 1 to 10 local subscribers, comparing SFG-ROS with standard ROS 2">
+                    </div>
+                    <figcaption>CPU utilization and network bandwidth for a growing number of local subscribers (Figure
+                        8 of the
+                        paper).</figcaption>
+                </figure>
             </section>
 
             <section id="citation">
