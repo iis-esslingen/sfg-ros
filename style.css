@@ -100,13 +100,11 @@ h2 {
     overflow: hidden;
 }
 
-.button:hover,
-.tooltip-wrapper:hover .button {
+.button:hover {
     max-width: 200px;
 }
 
-.button:hover .button-text,
-.tooltip-wrapper:hover .button-text {
+.button:hover .button-text {
     opacity: 1;
     transform: translateX(5px);
 }
@@ -133,11 +131,6 @@ h2 {
     transform: translateX(-10px);
     transition: all 0.3s ease 0.1s;
     padding-right: 25px;
-}
-
-.button.disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
 }
 
 /* Container holding both elements */
@@ -186,51 +179,4 @@ h2 {
 
 #copy-button:active .copy-icon {
     transform: scale(0.8);
-}
-
-/* Tooltip wrapper */
-.tooltip-wrapper {
-    position: relative;
-    display: inline-flex;
-    cursor: not-allowed;
-}
-
-.tooltip-wrapper .button.disabled {
-    pointer-events: none;
-}
-
-.tooltip-text {
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%) translateY(5px);
-    background-color: var(--text-main-color);
-    color: var(--background-color);
-    padding: 6px 12px;
-    border-radius: 6px;
-    font-weight: 500;
-    white-space: nowrap;
-    margin-bottom: 12px;
-    opacity: 0;
-    visibility: hidden;
-    transition: all 0.2s ease;
-    z-index: 10;
-    pointer-events: none;
-}
-
-.tooltip-text::after {
-    content: '';
-    position: absolute;
-    top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border-width: 6px;
-    border-style: solid;
-    border-color: var(--text-main-color) transparent transparent transparent;
-}
-
-.tooltip-wrapper:hover .tooltip-text {
-    opacity: 1;
-    visibility: visible;
-    transform: translateX(-50%) translateY(0);
 }

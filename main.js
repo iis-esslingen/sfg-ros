@@ -23,7 +23,7 @@ function copyBibTeX() {
     }
     // 2. Fallback for mobile/HTTP environments.
     else {
-        const textArea = document.createElement("text-area");
+        const textArea = document.createElement("textarea");
         textArea.value = bibtexText;
 
         // Hide the text are off-screen.
